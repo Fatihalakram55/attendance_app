@@ -1,0 +1,68 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Profil pengguna: users/{uid}
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      // Registrasi hanya boleh membuat profil milik sendiri dengan role 'participant'.
+      allow create: if isOwner(uid) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.role == 'participant';
+
+      // Edit profil tidak boleh mengubah uid, email, ataupun role.
+      allow update: if isOwner(uid) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.email == resource.data.email &&
+        request.resource.data.role == resource.data.role;
+
+      allow delete: if false;
+    }
+
+    // Sesi presensi: attendance_sessions/{sessionId}
+    match /attendance_sessions/{sessionId} {
+      allow read: if isAdmin() ||
+        (isSignedIn() && resource.data.status == 'published');
+
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Catatan presensi: attendance_records/{sessionId_uid}
+    match /attendance_records/{recordId} {
+      allow read: if isAdmin() ||
+        (isSignedIn() && resource.data.participantUid == request.auth.uid);
+
+      // Check-in: hanya untuk UID sendiri, format ID {sessionId}_{uid}, dan waktu server.
+      allow create: if isSignedIn() &&
+        request.resource.data.participantUid == request.auth.uid &&
+        recordId == request.resource.data.sessionId + '_' + request.auth.uid &&
+        request.resource.data.checkInAt == request.time;
+
+      // Check-out: hanya milik sendiri, tidak boleh mengubah data check-in, dan waktu server.
+      allow update: if isSignedIn() &&
+        resource.data.participantUid == request.auth.uid &&
+        request.resource.data.participantUid == resource.data.participantUid &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.checkInAt == resource.data.checkInAt &&
+        request.resource.data.checkInStatus == resource.data.checkInStatus &&
+        request.resource.data.checkOutAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}
